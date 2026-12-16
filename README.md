@@ -5,3 +5,9 @@
 
 - 주소: https://pfsummer.github.io/music-player/
 - 휴대폰: 크롬은 ⋮ → 홈 화면에 추가, 사파리는 공유 → 홈 화면에 추가
+
+## 간편 화면녹화
+
+PC 크롬·엣지에서 화면을 녹화해 영상(MP4/WebM)으로 저장하는 웹앱입니다. 휴대폰에서는 기본 화면녹화 사용법을 보여 줍니다.
+
+- 주소: https://pfsummer.github.io/music-player/screen-recorder/

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>간편 화면녹화</title>
+<style>
+  :root{
+    --bg:#0f172a; --card:#111c33; --line:#22314f; --text:#e8eefc; --sub:#9fb0d0;
+    --red:#ef4444; --red2:#dc2626; --amber:#f59e0b; --green:#22c55e; --blue:#3b82f6;
+    --radius:22px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+    background:radial-gradient(1200px 600px at 50% -10%,#1e3a8a 0%,var(--bg) 55%);
+    color:var(--text); display:flex; align-items:center; justify-content:center;
+    padding:24px 16px calc(24px + env(safe-area-inset-bottom));
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{width:100%;max-width:560px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+  .logo{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#f87171,#dc2626);
+    display:grid;place-items:center;box-shadow:0 8px 24px rgba(220,38,38,.35)}
+  .logo i{width:16px;height:16px;border-radius:50%;background:#fff;display:block}
+  h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
+  header p{font-size:13px;color:var(--sub);margin-top:2px}
+  .card{background:rgba(17,28,51,.85);border:1px solid var(--line);border-radius:var(--radius);
+    padding:26px 22px;box-shadow:0 20px 50px rgba(0,0,0,.35);backdrop-filter:blur(6px)}
+  .hidden{display:none!important}
+
+  /* 상태 & 타이머 */
+  .status{display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;color:var(--sub);font-weight:600}
+  .dot{width:10px;height:10px;border-radius:50%;background:#64748b}
+  .dot.rec{background:var(--red);animation:blink 1s infinite}
+  .dot.pause{background:var(--amber)}
+  @keyframes blink{50%{opacity:.25}}
+  .timer{font-variant-numeric:tabular-nums;font-size:64px;font-weight:800;text-align:center;
+    letter-spacing:.02em;margin:10px 0 22px}
+
+  /* 버튼 */
+  .btn{appearance:none;border:0;cursor:pointer;font:inherit;font-weight:800;color:#fff;
+    border-radius:18px;padding:18px 20px;font-size:19px;display:flex;align-items:center;justify-content:center;gap:10px;
+    transition:transform .08s ease,filter .15s ease,opacity .15s}
+  .btn:active{transform:scale(.97)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn-rec{width:100%;background:linear-gradient(135deg,#f87171,var(--red2));box-shadow:0 10px 28px rgba(220,38,38,.4);font-size:22px;padding:22px}
+  .btn-rec:hover{filter:brightness(1.07)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .btn-pause{background:#334155}
+  .btn-pause.on{background:var(--amber);color:#1f1300}
+  .btn-stop{background:#e2e8f0;color:#0f172a}
+  .btn-save{width:100%;background:linear-gradient(135deg,#4ade80,#16a34a);box-shadow:0 10px 28px rgba(22,163,74,.35)}
+  .btn-ghost{width:100%;background:transparent;border:1px solid var(--line);color:var(--text);font-size:16px;padding:14px;margin-top:10px}
+  .ico-rec{width:16px;height:16px;border-radius:50%;background:#fff}
+  .ico-stop{width:14px;height:14px;border-radius:3px;background:#0f172a}
+  .ico-pause{width:14px;height:16px;border-left:5px solid currentColor;border-right:5px solid currentColor}
+  .ico-play{width:0;height:0;border-left:14px solid currentColor;border-top:8px solid transparent;border-bottom:8px solid transparent}
+
+  /* 옵션 */
+  .opt{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;
+    padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.02)}
+  .opt b{font-size:15px}
+  .opt small{display:block;color:var(--sub);font-size:12.5px;margin-top:2px;font-weight:500}
+  .switch{position:relative;width:52px;height:30px;flex:none}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{position:absolute;inset:0;background:#334155;border-radius:30px;transition:.2s;cursor:pointer}
+  .slider:before{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked+.slider{background:var(--green)}
+  .switch input:checked+.slider:before{transform:translateX(22px)}
+  .hint{font-size:13px;color:var(--sub);line-height:1.6;margin-top:16px;text-align:center}
+
+  /* 미리보기 */
+  video{width:100%;border-radius:16px;background:#000;max-height:46vh;display:block}
+  .meta{display:flex;justify-content:space-between;color:var(--sub);font-size:13px;margin:10px 2px 14px}
+  .name{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+  .name input{flex:1;min-width:0;background:#0b1428;border:1px solid var(--line);color:var(--text);
+    border-radius:12px;padding:12px 14px;font:inherit;font-size:15px}
+  .name span{color:var(--sub);font-size:14px;font-weight:700}
+
+  /* 카운트다운 */
+  .count{position:fixed;inset:0;display:grid;place-items:center;background:rgba(2,6,23,.7);z-index:20}
+  .count div{font-size:140px;font-weight:900;color:#fff;animation:pop .9s ease}
+  @keyframes pop{from{transform:scale(1.6);opacity:0}to{transform:scale(1);opacity:1}}
+
+  /* 안내(휴대폰) */
+  .notice{font-size:15px;line-height:1.7}
+  .notice h2{font-size:19px;margin-bottom:8px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:18px 0 14px}
+  .tab{padding:12px;border-radius:14px;border:1px solid var(--line);background:transparent;color:var(--text);font:inherit;font-weight:700;cursor:pointer}
+  .tab.on{background:var(--blue);border-color:var(--blue)}
+  ol.steps{list-style:none;counter-reset:s}
+  ol.steps li{counter-increment:s;position:relative;padding:10px 0 10px 42px;border-bottom:1px dashed var(--line)}
+  ol.steps li:last-child{border-bottom:0}
+  ol.steps li:before{content:counter(s);position:absolute;left:0;top:9px;width:28px;height:28px;border-radius:50%;
+    background:#1e293b;border:1px solid var(--line);display:grid;place-items:center;font-weight:800;font-size:14px}
+  .tip{margin-top:14px;padding:12px 14px;border-radius:14px;background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.35);font-size:13.5px;color:#cfe0ff}
+  .err{margin-top:14px;padding:12px 14px;border-radius:14px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);font-size:14px;color:#ffd4d4;line-height:1.6}
+  footer{text-align:center;color:#64748b;font-size:12px;margin-top:16px}
+  kbd{background:#1e293b;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo"><i></i></div>
+    <div>
+      <h1>간편 화면녹화</h1>
+      <p>버튼 하나로 화면을 녹화하고 영상으로 저장해요</p>
+    </div>
+  </header>
+
+  <!-- 1. 녹화 화면 -->
+  <section class="card" id="vRecord">
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">준비됨</span></div>
+    <div class="timer" id="timer">00:00</div>
+
+    <button class="btn btn-rec" id="btnStart"><span class="ico-rec"></span>녹화 시작</button>
+
+    <div class="row hidden" id="ctrlRow">
+      <button class="btn btn-pause" id="btnPause"><span class="ico-pause"></span><span id="pauseLabel">일시정지</span></button>
+      <button class="btn btn-stop" id="btnStop"><span class="ico-stop"></span>정지</button>
+    </div>
+
+    <div class="opt" id="micOpt">
+      <div><b>내 목소리(마이크) 함께 녹음</b><small>설명하면서 녹화할 때 켜 주세요</small></div>
+      <label class="switch"><input type="checkbox" id="micToggle"><span class="slider"></span></label>
+    </div>
+
+    <p class="hint" id="hint">녹화 시작을 누르면 녹화할 화면을 고르는 창이 떠요.<br>
+      동영상 소리까지 담으려면 그 창에서 <b>‘소리 공유’</b>를 켜 주세요.</p>
+    <div class="err hidden" id="errBox"></div>
+  </section>
+
+  <!-- 2. 미리보기/저장 화면 -->
+  <section class="card hidden" id="vPreview">
+    <video id="preview" controls playsinline></video>
+    <div class="meta"><span id="metaTime">길이 00:00</span><span id="metaSize">0 MB · MP4</span></div>
+    <div class="name"><input id="fileName" aria-label="파일 이름"><span id="ext">.mp4</span></div>
+    <button class="btn btn-save" id="btnSave">⬇ 영상 저장하기</button>
+    <button class="btn btn-ghost" id="btnAgain">새로 녹화하기</button>
+  </section>
+
+  <!-- 3. 휴대폰 안내 화면 -->
+  <section class="card hidden notice" id="vMobile">
+    <h2>📱 이 브라우저는 화면녹화를 지원하지 않아요</h2>
+    <p id="mobileReason">휴대폰 브라우저(크롬·삼성 인터넷 등)는 웹페이지가 화면을 녹화하는 기능을 막아 두었어요. 대신 휴대폰에 들어 있는 <b>기본 화면녹화</b>를 쓰면 똑같이 녹화할 수 있어요.</p>
+    <div class="tabs">
+      <button class="tab" data-tab="galaxy">갤럭시(안드로이드)</button>
+      <button class="tab" data-tab="iphone">아이폰·아이패드</button>
+    </div>
+    <ol class="steps" id="stepsGalaxy">
+      <li>화면 맨 위에서 아래로 쓸어내려 <b>빠른 설정 창</b>을 열어요.</li>
+      <li><b>화면 녹화</b> 아이콘을 눌러요. 안 보이면 한 번 더 쓸어내려요.</li>
+      <li>소리 설정을 고르고 <b>녹화 시작</b>을 누르면 3초 뒤 녹화돼요. (소리 없음 · 미디어 소리 · 미디어 소리와 마이크)</li>
+      <li>끝낼 때는 화면 위쪽의 <b>정지(■)</b> 버튼을 눌러요. 일시정지도 거기 있어요.</li>
+      <li>영상은 <b>갤러리 → 화면 녹화</b> 앨범에 저장돼요.</li>
+    </ol>
+    <ol class="steps hidden" id="stepsIphone">
+      <li>화면 오른쪽 위에서 아래로 쓸어내려 <b>제어 센터</b>를 열어요.</li>
+      <li>회색 <b>화면 기록(●)</b> 버튼을 누르면 3초 뒤 녹화돼요.<br><small>목소리도 넣으려면 버튼을 길게 눌러 <b>마이크</b>를 켜요.</small></li>
+      <li>끝낼 때는 화면 위의 <b>빨간 표시</b>를 누르고 <b>중단</b>을 눌러요.</li>
+      <li>영상은 <b>사진</b> 앱에 저장돼요.</li>
+    </ol>
+    <div class="tip">버튼이 안 보이면 갤럭시는 빠른 설정 창의 <b>편집</b>에서, 아이폰은 제어 센터 <b>편집</b>에서 ‘화면 녹화/화면 기록’을 추가해 주세요.</div>
+    <button class="btn btn-ghost" id="btnTryAnyway">그래도 이 앱으로 시도해 보기</button>
+  </section>
+
+  <footer>PC 크롬·엣지에서 가장 잘 돼요 · 단축키 <kbd>Space</kbd> 일시정지</footer>
+</div>
+
+<div class="count hidden" id="count"><div id="countNum">3</div></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  var hasAPI = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  var hasRec = typeof window.MediaRecorder !== "undefined";
+  var ua = navigator.userAgent || "";
+  var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var isAndroid = /Android/i.test(ua);
+  var isMobile = isIOS || isAndroid;
+
+  var displayStream = null, micStream = null, mixedStream = null, audioCtx = null;
+  var recorder = null, chunks = [], mime = "", ext = "mp4";
+  var startTs = 0, pausedTotal = 0, pauseStart = 0, tick = null, finalMs = 0, blobUrl = null, blob = null;
+
+  function show(view) {
+    ["vRecord", "vPreview", "vMobile"].forEach(function (v) { $(v).classList.toggle("hidden", v !== view); });
+  }
+  function fmt(ms) {
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (h ? h + ":" : "") + p(m) + ":" + p(sec);
+  }
+  function elapsed() {
+    var now = Date.now();
+    var paused = pausedTotal + (pauseStart ? now - pauseStart : 0);
+    return now - startTs - paused;
+  }
+  function setStatus(kind, text) {
+    $("dot").className = "dot" + (kind ? " " + kind : "");
+    $("statusText").textContent = text;
+  }
+  function showErr(msg) { var b = $("errBox"); b.innerHTML = msg; b.classList.remove("hidden"); }
+  function clearErr() { $("errBox").classList.add("hidden"); }
+
+  function pickMime() {
+    var list = [
+      ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "mp4"],
+      ["video/mp4;codecs=avc1,mp4a.40.2", "mp4"],
+      ["video/mp4;codecs=avc1,opus", "mp4"],
+      ["video/mp4", "mp4"],
+      ["video/webm;codecs=vp9,opus", "webm"],
+      ["video/webm;codecs=vp8,opus", "webm"],
+      ["video/webm", "webm"]
+    ];
+    for (var i = 0; i < list.length; i++) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(list[i][0])) return list[i];
+    }
+    return ["", "webm"];
+  }
+
+  function defaultName() {
+    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return "화면녹화_" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "_" + p(d.getHours()) + p(d.getMinutes());
+  }
+
+  function countdown(n) {
+    return new Promise(function (resolve) {
+      var box = $("count"), num = $("countNum");
+      box.classList.remove("hidden");
+      var step = function () {
+        if (n === 0) { box.classList.add("hidden"); resolve(); return; }
+        num.textContent = n;
+        num.style.animation = "none"; void num.offsetWidth; num.style.animation = "";
+        n--; setTimeout(step, 900);
+      };
+      step();
+    });
+  }
+
+  function cleanupStreams() {
+    [displayStream, micStream, mixedStream].forEach(function (s) {
+      if (s) s.getTracks().forEach(function (t) { t.stop(); });
+    });
+    displayStream = micStream = mixedStream = null;
+    if (audioCtx) { audioCtx.close().catch(function () {}); audioCtx = null; }
+  }
+
+  function friendlyError(e) {
+    var n = e && e.name;
+    if (n === "NotAllowedError" || n === "AbortError") return "녹화할 화면을 고르지 않았거나 권한이 거부됐어요. 다시 <b>녹화 시작</b>을 눌러 주세요.";
+    if (n === "NotFoundError") return "녹화할 화면을 찾지 못했어요.";
+    if (n === "NotReadableError") return "다른 프로그램이 화면을 쓰고 있어 녹화를 시작하지 못했어요. 잠시 뒤 다시 해 주세요.";
+    if (n === "TypeError" || n === "NotSupportedError") return "이 브라우저는 화면녹화를 지원하지 않아요. PC의 크롬이나 엣지에서 열어 주세요.";
+    return "녹화를 시작하지 못했어요. (" + (n || "알 수 없는 오류") + ")";
+  }
+
+  async function start() {
+    clearErr();
+    if (!window.isSecureContext) {
+      showErr("보안 주소에서만 녹화할 수 있어요. 파일을 PC에서 더블클릭해 열거나 https 주소로 열어 주세요.");
+      return;
+    }
+    if (!hasAPI || !hasRec) { show("vMobile"); return; }
+    $("btnStart").disabled = true;
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30 } },
+        audio: true
+      });
+    } catch (e) {
+      $("btnStart").disabled = false;
+      cleanupStreams();
+      showErr(friendlyError(e));
+      if (isMobile) show("vMobile");
+      return;
+    }
+
+    var wantMic = $("micToggle").checked;
+    if (wantMic) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      } catch (e) {
+        micStream = null;
+        showErr("마이크를 쓸 수 없어서 목소리 없이 녹화해요. (브라우저 주소창의 마이크 권한을 확인해 주세요)");
+      }
+    }
+
+    // 소리 합치기
+    var tracks = displayStream.getVideoTracks().slice();
+    var dispAudio = displayStream.getAudioTracks();
+    var micAudio = micStream ? micStream.getAudioTracks() : [];
+    if (dispAudio.length && micAudio.length) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      var dest = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(new MediaStream(dispAudio)).connect(dest);
+      audioCtx.createMediaStreamSource(new MediaStream(micAudio)).connect(dest);
+      tracks = tracks.concat(dest.stream.getAudioTracks());
+    } else {
+      tracks = tracks.concat(dispAudio, micAudio);
+    }
+    mixedStream = new MediaStream(tracks);
+
+    // 브라우저의 '공유 중지'를 누르면 자동 정지
+    displayStream.getVideoTracks()[0].addEventListener("ended", function () {
+      if (recorder && recorder.state !== "inactive") stop();
+    });
+
+    await countdown(3);
+
+    var picked = pickMime();
+    mime = picked[0]; ext = picked[1];
+    try {
+      recorder = mime ? new MediaRecorder(mixedStream, { mimeType: mime, videoBitsPerSecond: 5000000 })
+                      : new MediaRecorder(mixedStream);
+    } catch (e) {
+      try { recorder = new MediaRecorder(mixedStream); mime = recorder.mimeType || ""; ext = /mp4/.test(mime) ? "mp4" : "webm"; }
+      catch (e2) { cleanupStreams(); $("btnStart").disabled = false; showErr(friendlyError(e2)); return; }
+    }
+    chunks = [];
+    recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    recorder.onstop = finish;
+    recorder.start(1000);
+
+    startTs = Date.now(); pausedTotal = 0; pauseStart = 0;
+    tick = setInterval(function () { $("timer").textContent = fmt(elapsed()); }, 250);
+    setStatus("rec", "녹화 중");
+    $("btnStart").classList.add("hidden");
+    $("ctrlRow").classList.remove("hidden");
+    $("micOpt").classList.add("hidden");
+    $("hint").textContent = "다 끝나면 정지를 누르세요. 브라우저 위쪽의 ‘공유 중지’를 눌러도 녹화가 끝나요.";
+    document.title = "● 녹화 중 - 간편 화면녹화";
+  }
+
+  function togglePause() {
+    if (!recorder) return;
+    if (recorder.state === "recording") {
+      recorder.pause(); pauseStart = Date.now();
+      setStatus("pause", "일시정지됨");
+      $("btnPause").classList.add("on");
+      $("btnPause").firstElementChild.className = "ico-play";
+      $("pauseLabel").textContent = "다시 시작";
+      document.title = "Ⅱ 일시정지 - 간편 화면녹화";
+    } else if (recorder.state === "paused") {
+      recorder.resume(); pausedTotal += Date.now() - pauseStart; pauseStart = 0;
+      setStatus("rec", "녹화 중");
+      $("btnPause").classList.remove("on");
+      $("btnPause").firstElementChild.className = "ico-pause";
+      $("pauseLabel").textContent = "일시정지";
+      document.title = "● 녹화 중 - 간편 화면녹화";
+    }
+  }
+
+  function stop() {
+    if (!recorder || recorder.state === "inactive") return;
+    finalMs = elapsed();
+    clearInterval(tick);
+    recorder.stop();
+  }
+
+  function finish() {
+    cleanupStreams();
+    var type = mime || (recorder && recorder.mimeType) || (ext === "mp4" ? "video/mp4" : "video/webm");
+    blob = new Blob(chunks, { type: type.split(";")[0] });
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blobUrl = URL.createObjectURL(blob);
+    var v = $("preview");
+    v.src = blobUrl;
+    // webm은 길이 정보가 비어 있어 미리보기 탐색이 안 되는 경우가 있어 보정
+    v.onloadedmetadata = function () {
+      if (v.duration === Infinity || isNaN(v.duration)) {
+        v.currentTime = 1e7;
+        v.ontimeupdate = function () { v.ontimeupdate = null; v.currentTime = 0; };
+      }
+    };
+    $("metaTime").textContent = "길이 " + fmt(finalMs);
+    $("metaSize").textContent = (blob.size / 1048576).toFixed(1) + " MB · " + ext.toUpperCase();
+    $("ext").textContent = "." + ext;
+    $("fileName").value = defaultName();
+    document.title = "간편 화면녹화";
+    resetRecordUI();
+    show("vPreview");
+  }
+
+  function resetRecordUI() {
+    recorder = null;
+    $("timer").textContent = "00:00";
+    setStatus("", "준비됨");
+    $("btnStart").disabled = false;
+    $("btnStart").classList.remove("hidden");
+    $("ctrlRow").classList.add("hidden");
+    $("micOpt").classList.remove("hidden");
+    $("btnPause").classList.remove("on");
+    $("btnPause").firstElementChild.className = "ico-pause";
+    $("pauseLabel").textContent = "일시정지";
+    $("hint").innerHTML = "녹화 시작을 누르면 녹화할 화면을 고르는 창이 떠요.<br>동영상 소리까지 담으려면 그 창에서 <b>‘소리 공유’</b>를 켜 주세요.";
+  }
+
+  function save() {
+    if (!blob) return;
+    var name = ($("fileName").value || defaultName()).replace(/[\\/:*?"<>|]/g, "_").trim() || defaultName();
+    var a = document.createElement("a");
+    a.href = blobUrl; a.download = name + "." + ext;
+    document.body.appendChild(a); a.click(); a.remove();
+    $("btnSave").textContent = "✓ 저장했어요 (다운로드 폴더)";
+    setTimeout(function () { $("btnSave").textContent = "⬇ 영상 저장하기"; }, 2500);
+  }
+
+  function again() {
+    var v = $("preview"); v.pause(); v.removeAttribute("src"); v.load();
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+    blob = null; clearErr();
+    show("vRecord");
+  }
+
+  function selectTab(t) {
+    document.querySelectorAll(".tab").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === t); });
+    $("stepsGalaxy").classList.toggle("hidden", t !== "galaxy");
+    $("stepsIphone").classList.toggle("hidden", t !== "iphone");
+  }
+
+  // 이벤트
+  $("btnStart").addEventListener("click", start);
+  $("btnPause").addEventListener("click", togglePause);
+  $("btnStop").addEventListener("click", stop);
+  $("btnSave").addEventListener("click", save);
+  $("btnAgain").addEventListener("click", again);
+  $("btnTryAnyway").addEventListener("click", function () { show("vRecord"); if (hasAPI && hasRec) start(); else showErr(friendlyError({ name: "NotSupportedError" })); });
+  document.querySelectorAll(".tab").forEach(function (b) { b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); }); });
+  document.addEventListener("keydown", function (e) {
+    if (e.code === "Space" && recorder && e.target.tagName !== "INPUT") { e.preventDefault(); togglePause(); }
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (recorder && recorder.state !== "inactive") { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // 시작 화면 결정
+  selectTab(isIOS ? "iphone" : "galaxy");
+  if (!hasAPI || !hasRec) {
+    if (!isMobile) $("mobileReason").innerHTML = "이 브라우저는 화면녹화 기능이 없어요. PC의 <b>크롬</b>이나 <b>엣지</b>에서 열어 주세요. 휴대폰이라면 아래 기본 화면녹화를 써 주세요.";
+    $("btnTryAnyway").classList.add("hidden");
+    show("vMobile");
+  } else if (isMobile) {
+    $("mobileReason").innerHTML = "이 휴대폰 브라우저는 화면녹화 기능이 있는 것으로 보이지만, 휴대폰에서는 잘 안 될 수 있어요. 아래 <b>그래도 이 앱으로 시도해 보기</b>를 누르거나, 휴대폰 기본 화면녹화를 써 주세요.";
+    show("vMobile");
+  }
+})();
+</script>
+</body>
+</html>
