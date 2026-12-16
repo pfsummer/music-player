@@ -123,6 +123,7 @@
       <button class="btn btn-pause" id="btnPause"><span class="ico-pause"></span><span id="pauseLabel">일시정지</span></button>
       <button class="btn btn-stop" id="btnStop"><span class="ico-stop"></span>정지</button>
     </div>
+    <button class="btn btn-ghost hidden" id="btnPip">📌 작은 조종창 띄우기 <small style="font-weight:500;color:var(--sub)">다른 화면에서도 정지 가능</small></button>
 
     <div class="opt" id="micOpt">
       <div><b>내 목소리(마이크) 함께 녹음</b><small>설명하면서 녹화할 때 켜 주세요</small></div>
@@ -137,8 +138,9 @@
   <!-- 2. 미리보기/저장 화면 -->
   <section class="card hidden" id="vPreview">
     <video id="preview" controls playsinline></video>
-    <div class="meta"><span id="metaTime">길이 00:00</span><span id="metaSize">0 MB · MP4</span></div>
-    <div class="name"><input id="fileName" aria-label="파일 이름"><span id="ext">.mp4</span></div>
+    <div class="meta"><span id="metaTime">길이 00:00</span><span id="metaSize">0 MB</span></div>
+    <p class="hint hidden" id="splitNote" style="margin:0 0 12px;text-align:left"></p>
+    <div class="name"><input id="fileName" aria-label="파일 이름"><span id="ext">.webm</span></div>
     <button class="btn btn-save" id="btnSave">⬇ 영상 저장하기</button>
     <button class="btn btn-ghost" id="btnAgain">새로 녹화하기</button>
   </section>
@@ -168,7 +170,7 @@
     <button class="btn btn-ghost" id="btnTryAnyway">그래도 이 앱으로 시도해 보기</button>
   </section>
 
-  <footer>PC 크롬·엣지에서 가장 잘 돼요 · 단축키 <kbd>Space</kbd> 일시정지</footer>
+  <footer>PC 크롬·엣지에서 가장 잘 돼요 · 다른 창에 있어도 녹화 계속 · 단축키 <kbd>Space</kbd> 일시정지<br>저장 형식 WebM: 크롬·엣지·VLC에서 재생돼요</footer>
 </div>
 
 <div class="count hidden" id="count"><div id="countNum">3</div></div>
@@ -186,7 +188,7 @@
   var isMobile = isIOS || isAndroid;
 
   var displayStream = null, micStream = null, mixedStream = null, audioCtx = null;
-  var recorder = null, chunks = [], mime = "", ext = "mp4";
+  var recorder = null, segments = [], parts = [], userStopping = false, mime = "", ext = "webm", pipWin = null;
   var startTs = 0, pausedTotal = 0, pauseStart = 0, tick = null, finalMs = 0, blobUrl = null, blob = null;
 
   function show(view) {
@@ -211,18 +213,95 @@
 
   function pickMime() {
     var list = [
-      ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "mp4"],
-      ["video/mp4;codecs=avc1,mp4a.40.2", "mp4"],
-      ["video/mp4;codecs=avc1,opus", "mp4"],
-      ["video/mp4", "mp4"],
-      ["video/webm;codecs=vp9,opus", "webm"],
       ["video/webm;codecs=vp8,opus", "webm"],
-      ["video/webm", "webm"]
+      ["video/webm;codecs=vp9,opus", "webm"],
+      ["video/webm", "webm"],
+      ["video/mp4;codecs=avc1,mp4a.40.2", "mp4"],
+      ["video/mp4", "mp4"]
     ];
     for (var i = 0; i < list.length; i++) {
       if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(list[i][0])) return list[i];
     }
     return ["", "webm"];
+  }
+
+  // Chrome이 만든 WebM에는 재생 길이 정보가 없어서 플레이어에서 탐색이 안 됨 → Segment/Info에 Duration을 넣음
+  function readVint(u, pos) {
+    var first = u[pos], len = 1, mask = 0x80;
+    while (len <= 8 && !(first & mask)) { len++; mask >>= 1; }
+    if (len > 8 || pos + len > u.length) return null;
+    var val = first & (mask - 1), unknown = val === mask - 1;
+    for (var i = 1; i < len; i++) { val = val * 256 + u[pos + i]; if (u[pos + i] !== 0xff) unknown = false; }
+    return { len: len, val: val, unknown: unknown };
+  }
+  function readId(u, pos) {
+    var first = u[pos], len = 1, mask = 0x80;
+    while (len <= 4 && !(first & mask)) { len++; mask >>= 1; }
+    if (len > 4 || pos + len > u.length) return null;
+    var id = 0;
+    for (var i = 0; i < len; i++) id = id * 256 + u[pos + i];
+    return { len: len, id: id };
+  }
+  function vint8(n) {
+    var out = new Uint8Array(8), v = n;
+    for (var i = 7; i >= 1; i--) { out[i] = v % 256; v = Math.floor(v / 256); }
+    out[0] = 0x01;
+    return out;
+  }
+  async function fixWebmDuration(b, ms, type) {
+    if (!ms || !b.arrayBuffer) return b;
+    var u = new Uint8Array(await b.arrayBuffer());
+    var pos = 0, id = readId(u, 0);
+    if (!id || id.id !== 0x1A45DFA3) return b;
+    var sz = readVint(u, id.len);
+    pos = id.len + sz.len + sz.val;
+    var seg = readId(u, pos);
+    if (!seg || seg.id !== 0x18538067) return b;
+    var segSize = readVint(u, pos + seg.len);
+    var p = pos + seg.len + segSize.len;
+    var segEnd = segSize.unknown ? u.length : Math.min(u.length, p + segSize.val);
+    while (p < segEnd) {
+      var cid = readId(u, p); if (!cid) return b;
+      var csz = readVint(u, p + cid.len); if (!csz) return b;
+      var dataStart = p + cid.len + csz.len;
+      if (cid.id === 0x1F43B675) return b; // Cluster 전에 Info가 없으면 그대로
+      if (cid.id === 0x1549A966) {
+        if (csz.unknown) return b;
+        var infoEnd = dataStart + csz.val, q = dataStart, scale = 1000000, durPos = -1, durLen = 0;
+        while (q < infoEnd) {
+          var e = readId(u, q); if (!e) return b;
+          var es = readVint(u, q + e.len); if (!es) return b;
+          var ed = q + e.len + es.len;
+          if (e.id === 0x2AD7B1) { scale = 0; for (var k = 0; k < es.val; k++) scale = scale * 256 + u[ed + k]; }
+          if (e.id === 0x4489) { durPos = ed; durLen = es.val; }
+          q = ed + es.val;
+        }
+        var dur = ms * 1000000 / (scale || 1000000);
+        if (durPos >= 0) {
+          var dv = new DataView(u.buffer, u.byteOffset + durPos, durLen);
+          if (durLen === 8) dv.setFloat64(0, dur); else if (durLen === 4) dv.setFloat32(0, dur); else return b;
+          return new Blob([u], { type: type });
+        }
+        var durEl = new Uint8Array(11);
+        durEl[0] = 0x44; durEl[1] = 0x89; durEl[2] = 0x88;
+        new DataView(durEl.buffer).setFloat64(3, dur);
+        var newInfoSize = csz.val + durEl.length;
+        var head = u.subarray(0, p);
+        if (!segSize.unknown) {
+          // Segment 크기가 정해져 있으면 늘어난 만큼 고침(같은 바이트 수로 표현될 때만)
+          var newSeg = segSize.val + (cid.len + 8 + newInfoSize) - (cid.len + csz.len + csz.val);
+          if (newSeg >= Math.pow(2, 7 * segSize.len) - 1) return b;
+          head = u.slice(0, p);
+          var sp = pos + seg.len, v = newSeg;
+          for (var j = segSize.len - 1; j >= 0; j--) { head[sp + j] = v % 256; v = Math.floor(v / 256); }
+          head[sp] |= (0x80 >> (segSize.len - 1));
+        }
+        return new Blob([head, u.subarray(p, p + cid.len), vint8(newInfoSize), u.subarray(dataStart, infoEnd), durEl, u.subarray(infoEnd)], { type: type });
+      }
+      if (csz.unknown) return b;
+      p = dataStart + csz.val;
+    }
+    return b;
   }
 
   function defaultName() {
@@ -271,9 +350,14 @@
     $("btnStart").disabled = true;
     try {
       displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30 } },
-        audio: true
+        video: { frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+        audio: true,
+        surfaceSwitching: "exclude",
+        selfBrowserSurface: "exclude",
+        systemAudio: "include"
       });
+      var vt = displayStream.getVideoTracks()[0];
+      if (vt && "contentHint" in vt) vt.contentHint = "detail";
     } catch (e) {
       $("btnStart").disabled = false;
       cleanupStreams();
@@ -298,6 +382,7 @@
     var micAudio = micStream ? micStream.getAudioTracks() : [];
     if (dispAudio.length && micAudio.length) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(function () {});
       var dest = audioCtx.createMediaStreamDestination();
       audioCtx.createMediaStreamSource(new MediaStream(dispAudio)).connect(dest);
       audioCtx.createMediaStreamSource(new MediaStream(micAudio)).connect(dest);
@@ -309,37 +394,65 @@
 
     // 브라우저의 '공유 중지'를 누르면 자동 정지
     displayStream.getVideoTracks()[0].addEventListener("ended", function () {
-      if (recorder && recorder.state !== "inactive") stop();
+      if (recorder) stop();
     });
 
-    await countdown(3);
+    // 공유를 누르면 크롬이 고른 화면으로 넘어가므로, 이 페이지가 가려져 있으면 바로 시작
+    if (!document.hidden) await countdown(3);
 
     var picked = pickMime();
     mime = picked[0]; ext = picked[1];
-    try {
-      recorder = mime ? new MediaRecorder(mixedStream, { mimeType: mime, videoBitsPerSecond: 5000000 })
-                      : new MediaRecorder(mixedStream);
-    } catch (e) {
-      try { recorder = new MediaRecorder(mixedStream); mime = recorder.mimeType || ""; ext = /mp4/.test(mime) ? "mp4" : "webm"; }
-      catch (e2) { cleanupStreams(); $("btnStart").disabled = false; showErr(friendlyError(e2)); return; }
-    }
-    chunks = [];
-    recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
-    recorder.onstop = finish;
-    recorder.start(1000);
-
+    segments = []; userStopping = false;
     startTs = Date.now(); pausedTotal = 0; pauseStart = 0;
-    tick = setInterval(function () { $("timer").textContent = fmt(elapsed()); }, 250);
+    if (!startSegment()) {
+      cleanupStreams(); $("btnStart").disabled = false;
+      showErr(friendlyError({ name: "NotSupportedError" }));
+      return;
+    }
+    tick = setInterval(function () { $("timer").textContent = fmt(elapsed()); syncPip(); }, 250);
+    if ("documentPictureInPicture" in window) $("btnPip").classList.remove("hidden");
     setStatus("rec", "녹화 중");
     $("btnStart").classList.add("hidden");
     $("ctrlRow").classList.remove("hidden");
     $("micOpt").classList.add("hidden");
-    $("hint").textContent = "다 끝나면 정지를 누르세요. 브라우저 위쪽의 ‘공유 중지’를 눌러도 녹화가 끝나요.";
+    $("hint").textContent = "다른 창이나 프로그램으로 넘어가도 녹화는 계속돼요. 끝낼 때는 정지나 화면 아래의 ‘공유 중지’를 누르세요.";
     document.title = "● 녹화 중 - 간편 화면녹화";
   }
 
+  // ── 작은 조종창(다른 화면 위에 떠 있는 창) ──
+  async function openPip() {
+    if (!("documentPictureInPicture" in window) || pipWin || !recorder) return;
+    try { pipWin = await window.documentPictureInPicture.requestWindow({ width: 280, height: 110 }); }
+    catch (e) { pipWin = null; return; }
+    var d = pipWin.document;
+    d.title = "녹화 조종창";
+    d.body.innerHTML =
+      '<style>body{margin:0;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;background:#0f172a;color:#fff;' +
+      'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;height:100vh;box-sizing:border-box}' +
+      '#t{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:8px}' +
+      '#d{width:11px;height:11px;border-radius:50%;background:#ef4444}' +
+      'button{border:0;border-radius:12px;padding:10px 12px;font-weight:800;font-size:14px;cursor:pointer;font-family:inherit}' +
+      '#p{background:#334155;color:#fff;margin-right:6px}#s{background:#e2e8f0;color:#0f172a}</style>' +
+      '<div id="t"><span id="d"></span><span id="tt">00:00</span></div>' +
+      '<div><button id="p" title="일시정지/다시 시작">Ⅱ</button><button id="s">■ 정지</button></div>';
+    d.getElementById("p").addEventListener("click", togglePause);
+    d.getElementById("s").addEventListener("click", stop);
+    pipWin.addEventListener("pagehide", function () { pipWin = null; });
+    syncPip();
+  }
+  function syncPip() {
+    if (!pipWin) return;
+    var d = pipWin.document, tt = d.getElementById("tt");
+    if (!tt) return;
+    tt.textContent = fmt(elapsed());
+    var paused = !!pauseStart;
+    d.getElementById("p").textContent = paused ? "▶" : "Ⅱ";
+    d.getElementById("d").style.background = paused ? "#f59e0b" : "#ef4444";
+  }
+  function closePip() { if (pipWin) { try { pipWin.close(); } catch (e) {} pipWin = null; } }
+
   function togglePause() {
-    if (!recorder) return;
+    if (!recorder || userStopping) return;
     if (recorder.state === "recording") {
       recorder.pause(); pauseStart = Date.now();
       setStatus("pause", "일시정지됨");
@@ -357,17 +470,84 @@
     }
   }
 
+  function newRecorder() {
+    var opts = { videoBitsPerSecond: 4000000 };
+    if (mime) opts.mimeType = mime;
+    try { return new MediaRecorder(mixedStream, opts); }
+    catch (e) {
+      try {
+        var r = new MediaRecorder(mixedStream);
+        mime = r.mimeType || ""; ext = /mp4/.test(mime) ? "mp4" : "webm";
+        return r;
+      } catch (e2) { return null; }
+    }
+  }
+
+  function startSegment() {
+    var r = newRecorder();
+    if (!r) return false;
+    var seg = { chunks: [], startMs: elapsed(), endMs: 0, mime: mime, ext: ext };
+    segments.push(seg);
+    r.ondataavailable = function (ev) { if (ev.data && ev.data.size) seg.chunks.push(ev.data); };
+    r.onerror = function () { /* onstop에서 이어서 처리 */ };
+    r.onstop = function () {
+      seg.endMs = userStopping ? finalMs : elapsed();
+      if (r !== recorder) return;
+      var vt = displayStream && displayStream.getVideoTracks()[0];
+      var alive = vt && vt.readyState === "live";
+      if (!userStopping && alive && segments.length < 30) {
+        // 브라우저 쪽 오류로 녹화기가 멈춤 → 끊기지 않게 바로 이어서 녹화
+        if (seg.endMs - seg.startMs < 3000) { mime = ""; ext = "webm"; } // 바로 또 멈추면 브라우저 기본 형식으로
+        var wasPaused = !!pauseStart;
+        if (startSegment()) { if (wasPaused) { try { recorder.pause(); } catch (e) {} } return; }
+      }
+      if (!userStopping) { finalMs = elapsed(); seg.endMs = finalMs; }
+      finish();
+    };
+    r.start(1000);
+    recorder = r;
+    return true;
+  }
+
   function stop() {
-    if (!recorder || recorder.state === "inactive") return;
+    if (!recorder) return;
+    if (userStopping) return;
+    userStopping = true;
+    if (pauseStart) { pausedTotal += Date.now() - pauseStart; pauseStart = 0; }
     finalMs = elapsed();
     clearInterval(tick);
+    if (recorder.state === "inactive") return; // 이미 멈춘 녹화기는 onstop에서 마무리됨
     recorder.stop();
   }
 
-  function finish() {
+  var finishing = false;
+  async function finish() {
+    if (finishing) return;
+    finishing = true;
+    clearInterval(tick);
     cleanupStreams();
-    var type = mime || (recorder && recorder.mimeType) || (ext === "mp4" ? "video/mp4" : "video/webm");
-    blob = new Blob(chunks, { type: type.split(";")[0] });
+    closePip();
+    parts = [];
+    for (var i = 0; i < segments.length; i++) {
+      var sg = segments[i];
+      if (!sg.chunks.length) continue;
+      var type = (sg.mime || (sg.ext === "mp4" ? "video/mp4" : "video/webm")).split(";")[0];
+      var b = new Blob(sg.chunks, { type: type });
+      if (sg.ext === "webm") {
+        try { b = await fixWebmDuration(b, Math.max(0, sg.endMs - sg.startMs), type); } catch (e) {}
+      }
+      parts.push({ blob: b, ext: sg.ext, ms: Math.max(0, sg.endMs - sg.startMs) });
+    }
+    segments = [];
+    finishing = false;
+    if (!parts.length) {
+      document.title = "간편 화면녹화";
+      resetRecordUI();
+      show("vRecord");
+      showErr("녹화된 내용이 없어요. 다시 녹화 시작을 눌러 주세요.");
+      return;
+    }
+    blob = parts[0].blob; ext = parts[0].ext;
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     blobUrl = URL.createObjectURL(blob);
     var v = $("preview");
@@ -379,8 +559,11 @@
         v.ontimeupdate = function () { v.ontimeupdate = null; v.currentTime = 0; };
       }
     };
+    var total = parts.reduce(function (a, x) { return a + x.blob.size; }, 0);
     $("metaTime").textContent = "길이 " + fmt(finalMs);
-    $("metaSize").textContent = (blob.size / 1048576).toFixed(1) + " MB · " + ext.toUpperCase();
+    $("metaSize").textContent = (total / 1048576).toFixed(1) + " MB · " + ext.toUpperCase();
+    $("splitNote").classList.toggle("hidden", parts.length < 2);
+    $("splitNote").textContent = "브라우저 문제로 녹화가 잠깐 끊겨서 " + parts.length + "개 파일로 나뉘었어요. 저장하면 모두 내려받아요. (미리보기는 첫 번째 파일)";
     $("ext").textContent = "." + ext;
     $("fileName").value = defaultName();
     document.title = "간편 화면녹화";
@@ -390,6 +573,8 @@
 
   function resetRecordUI() {
     recorder = null;
+    userStopping = false;
+    $("btnPip").classList.add("hidden");
     $("timer").textContent = "00:00";
     setStatus("", "준비됨");
     $("btnStart").disabled = false;
@@ -403,11 +588,17 @@
   }
 
   function save() {
-    if (!blob) return;
+    if (!parts.length) return;
     var name = ($("fileName").value || defaultName()).replace(/[\\/:*?"<>|]/g, "_").trim() || defaultName();
-    var a = document.createElement("a");
-    a.href = blobUrl; a.download = name + "." + ext;
-    document.body.appendChild(a); a.click(); a.remove();
+    parts.forEach(function (pt, i) {
+      setTimeout(function () {
+        var url = i === 0 ? blobUrl : URL.createObjectURL(pt.blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = name + (parts.length > 1 ? "_" + (i + 1) : "") + "." + pt.ext;
+        document.body.appendChild(a); a.click(); a.remove();
+        if (i > 0) setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      }, i * 700);
+    });
     $("btnSave").textContent = "✓ 저장했어요 (다운로드 폴더)";
     setTimeout(function () { $("btnSave").textContent = "⬇ 영상 저장하기"; }, 2500);
   }
@@ -415,7 +606,7 @@
   function again() {
     var v = $("preview"); v.pause(); v.removeAttribute("src"); v.load();
     if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
-    blob = null; clearErr();
+    blob = null; parts = []; clearErr();
     show("vRecord");
   }
 
@@ -429,6 +620,7 @@
   $("btnStart").addEventListener("click", start);
   $("btnPause").addEventListener("click", togglePause);
   $("btnStop").addEventListener("click", stop);
+  $("btnPip").addEventListener("click", openPip);
   $("btnSave").addEventListener("click", save);
   $("btnAgain").addEventListener("click", again);
   $("btnTryAnyway").addEventListener("click", function () { show("vRecord"); if (hasAPI && hasRec) start(); else showErr(friendlyError({ name: "NotSupportedError" })); });
