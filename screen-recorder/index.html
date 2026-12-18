@@ -139,6 +139,7 @@
   <section class="card hidden" id="vPreview">
     <video id="preview" controls playsinline></video>
     <div class="meta"><span id="metaTime">길이 00:00</span><span id="metaSize">0 MB</span></div>
+    <p class="hint hidden" id="stopNote" style="margin:0 0 12px;text-align:left"></p>
     <p class="hint hidden" id="splitNote" style="margin:0 0 12px;text-align:left"></p>
     <div class="name"><input id="fileName" aria-label="파일 이름"><span id="ext">.webm</span></div>
     <button class="btn btn-save" id="btnSave">⬇ 영상 저장하기</button>
@@ -188,7 +189,7 @@
   var isMobile = isIOS || isAndroid;
 
   var displayStream = null, micStream = null, mixedStream = null, audioCtx = null;
-  var recorder = null, segments = [], parts = [], userStopping = false, mime = "", ext = "webm", pipWin = null;
+  var recorder = null, segments = [], parts = [], userStopping = false, mime = "", ext = "webm", pipWin = null, stopReason = "";
   var startTs = 0, pausedTotal = 0, pauseStart = 0, tick = null, finalMs = 0, blobUrl = null, blob = null;
 
   function show(view) {
@@ -394,6 +395,7 @@
 
     // 브라우저의 '공유 중지'를 누르면 자동 정지
     displayStream.getVideoTracks()[0].addEventListener("ended", function () {
+      if (recorder && !userStopping) stopReason = "화면 공유가 끝나서 녹화가 멈췄어요. 브라우저의 '공유 중지'를 눌렀거나, 녹화하던 탭·창을 닫았거나, 기기가 공유를 끊은 경우예요.";
       if (recorder) stop();
     });
 
@@ -402,7 +404,7 @@
 
     var picked = pickMime();
     mime = picked[0]; ext = picked[1];
-    segments = []; userStopping = false;
+    segments = []; userStopping = false; stopReason = "";
     startTs = Date.now(); pausedTotal = 0; pauseStart = 0;
     if (!startSegment()) {
       cleanupStreams(); $("btnStart").disabled = false;
@@ -501,7 +503,10 @@
         var wasPaused = !!pauseStart;
         if (startSegment()) { if (wasPaused) { try { recorder.pause(); } catch (e) {} } return; }
       }
-      if (!userStopping) { finalMs = elapsed(); seg.endMs = finalMs; }
+      if (!userStopping) {
+        finalMs = elapsed(); seg.endMs = finalMs;
+        if (!stopReason) stopReason = alive ? "브라우저가 녹화를 계속 이어가지 못해 멈췄어요. 크롬이나 엣지를 최신으로 업데이트한 뒤 다시 해 주세요." : "화면 공유가 끝나서 녹화가 멈췄어요.";
+      }
       finish();
     };
     r.start(1000);
@@ -564,6 +569,8 @@
     $("metaSize").textContent = (total / 1048576).toFixed(1) + " MB · " + ext.toUpperCase();
     $("splitNote").classList.toggle("hidden", parts.length < 2);
     $("splitNote").textContent = "브라우저 문제로 녹화가 잠깐 끊겨서 " + parts.length + "개 파일로 나뉘었어요. 저장하면 모두 내려받아요. (미리보기는 첫 번째 파일)";
+    $("stopNote").classList.toggle("hidden", !stopReason);
+    $("stopNote").textContent = stopReason ? "⚠️ " + stopReason : "";
     $("ext").textContent = "." + ext;
     $("fileName").value = defaultName();
     document.title = "간편 화면녹화";
@@ -634,7 +641,12 @@
 
   // 시작 화면 결정
   selectTab(isIOS ? "iphone" : "galaxy");
-  if (!hasAPI || !hasRec) {
+  if (isIOS) {
+    // 아이폰·아이패드: iOS는 웹페이지가 화면 밖으로 나가면 몇 초 뒤 녹화를 멈춤 → 끝까지 녹화되는 기본 화면 기록만 안내
+    $("mobileReason").innerHTML = "아이폰은 웹페이지가 화면 밖으로 나가면 iOS가 몇 초 뒤 녹화를 멈춰요. 그래서 이 앱으로는 끝까지 녹화할 수 없어요. 아래 <b>제어 센터 화면 기록</b>을 쓰면 다른 앱으로 넘어가도 끝까지 녹화되고 사진 앱에 저장돼요.";
+    $("btnTryAnyway").classList.add("hidden");
+    show("vMobile");
+  } else if (!hasAPI || !hasRec) {
     if (!isMobile) $("mobileReason").innerHTML = "이 브라우저는 화면녹화 기능이 없어요. PC의 <b>크롬</b>이나 <b>엣지</b>에서 열어 주세요. 휴대폰이라면 아래 기본 화면녹화를 써 주세요.";
     $("btnTryAnyway").classList.add("hidden");
     show("vMobile");
