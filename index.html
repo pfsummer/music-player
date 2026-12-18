@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="음악">
 <meta name="application-name" content="음악 플레이어">
 <meta name="theme-color" content="#ff5b3a">
-<meta name="claude:search" content="내 컴퓨터나 휴대폰에 있는 MP3, WAV, M4A 같은 음원 파일을 열어 재생하는 단일 HTML 음악 플레이어입니다. 파일을 끌어다 놓아 재생목록을 만들고, 이전·다음, 반복, 섞기, 재생 속도, 음량을 큰 버튼으로 조절하고, 잠금화면 조작과 화면 켜두기를 지원합니다. 가운데에 회전하는 레코드판과 진행 원이 있는 오디오 데크 모양입니다. 파일은 기기 밖으로 나가지 않습니다.">
+<meta name="claude:search" content="내 컴퓨터나 휴대폰에 있는 MP3, WAV, M4A 같은 음원 파일을 열어 재생하는 단일 HTML 음악 플레이어입니다. 파일을 끌어다 놓아 재생목록을 만들고, 이전·다음, 반복, 섞기, 재생 속도, 음량을 큰 버튼으로 조절하고, 잠금화면 조작과 화면 켜두기, 재생목록 자동 저장을 지원합니다. 가운데에 회전하는 레코드판과 진행 원이 있는 오디오 데크 모양입니다. 파일은 기기 밖으로 나가지 않습니다.">
 <style>
 /* VOICE: 교실에서 바로 쓰는 단단하고 친절한 오디오 기기, 큰 글씨와 큰 버튼
    IDEA: 턴테이블이 놓인 붉은 데크 패널
@@ -153,8 +153,8 @@ kbd{display:inline-block;min-width:26px;padding:0 6px;border:1px solid var(--lin
       </select></div>
     <div class="row"><label for="vol">음량</label>
       <div class="vol"><button class="x" id="mute" type="button" aria-label="음소거" style="opacity:1">🔊</button><input type="range" id="vol" min="0" max="100" value="100" aria-label="음량"></div></div>
-    <div class="row"><label id="memL">목록 기억하기</label><button class="tog" id="mem" type="button" aria-labelledby="memL" aria-pressed="false"></button>
-      <p class="hint" id="memHint">켜면 고른 음악 파일을 이 브라우저 안에 복사해 둬서, 새로고침하거나 다시 열어도 목록이 남아요. 파일 크기만큼 기기 저장공간을 쓰고, 끄면 복사본을 지워요.</p></div>
+    <div class="row"><label id="memL">목록 자동 저장</label><button class="tog" id="mem" type="button" aria-labelledby="memL" aria-pressed="false"></button>
+      <p class="hint" id="memHint">기본으로 켜져 있어요. 넣은 곡을 이 브라우저 안에 복사해 둬서, 앱을 껐다 켜도 목록과 마지막으로 듣던 곡·위치가 그대로 남아요. 곡 크기만큼 저장공간을 쓰고, 끄면 복사본을 지워요.</p></div>
     <div class="row"><label id="wlL">화면 켜두기</label><button class="tog" id="wl" type="button" aria-labelledby="wlL" aria-pressed="false"></button>
       <p class="hint">재생하는 동안 화면이 꺼지지 않게 해요. 휴대폰이 화면이 꺼질 때 음악을 멈추는 경우에 켜 두세요. 배터리를 더 써요.</p></div>
     <details class="help"><summary>휴대폰에서 백그라운드로 듣기 · 바탕화면 아이콘</summary>
@@ -197,6 +197,14 @@ const db=()=>dbp||(dbp=new Promise((ok,no)=>{try{const r=indexedDB.open('kk-audi
 const tx=(mode,fn)=>db().then(d=>new Promise((ok,no)=>{const t=d.transaction('t',mode);const s=t.objectStore('t');const r=fn(s);t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>no(t.error);t.onabort=()=>no(t.error)}));
 const memOn=()=>$('mem').getAttribute('aria-pressed')==='true';
 const putAll=()=>tx('readwrite',s=>{s.clear();tracks.forEach((t,i)=>s.put({id:t.id,name:t.name,blob:t.file,i}))});
+async function saveNew(list){
+  let fail=0;
+  for(const t of list){try{await tx('readwrite',s=>{s.put({id:t.id,name:t.name,blob:t.file,i:tracks.indexOf(t)})})}catch(e){fail++}}
+  if(fail)toast(fail===list.length?'저장공간이 부족해 새 곡을 기억하지 못했어요':'저장공간이 부족해 '+fail+'곡은 기억하지 못했어요');
+}
+const persist=()=>{try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}catch(e){}};
+const LP=LS+'-last';
+const saveLast=()=>{const t=tracks[cur];try{if(t)localStorage.setItem(LP,JSON.stringify({id:t.id,t:au.currentTime}));else localStorage.removeItem(LP)}catch(e){}};
 const memFail=e=>{toast('이 브라우저에서는 목록을 저장할 수 없어요');$('mem').setAttribute('aria-pressed','false');saveSet()};
 
 /* 곡 추가 */
@@ -205,9 +213,9 @@ function addFiles(files,fromDb){
   const arr=[...files].filter(f=>fromDb||okType(f.file||f));
   if(!arr.length){if(!fromDb)toast('음악 파일이 아니에요');return}
   const wasEmpty=!tracks.length;
-  arr.forEach(f=>{const file=f.file||f;tracks.push({id:f.id||Date.now()+'-'+(uid++),name:f.name||base(file.name),file,url:URL.createObjectURL(file),dur:NaN,bad:false})});
+  const added=[];arr.forEach(f=>{const file=f.file||f;const t={id:f.id||Date.now()+'-'+(uid++),name:f.name||base(file.name),file,url:URL.createObjectURL(file),dur:NaN,bad:false};tracks.push(t);added.push(t)});
   makeOrder();render();probe();
-  if(!fromDb){toast(arr.length+'곡을 넣었어요');if(memOn())putAll().catch(memFail)}
+  if(!fromDb){toast(arr.length+'곡을 넣었어요');if(memOn())saveNew(added)}
   if(wasEmpty)load(order[0],false);
 }
 /* 길이 미리 읽기(한 번에 하나씩) */
@@ -248,7 +256,7 @@ function progress(){
   const d=au.duration,c=au.currentTime,r=isFinite(d)&&d>0?c/d:0;
   if(!seeking){$('seek').value=Math.round(r*1000);$('seek').style.setProperty('--p',r*100+'%');$('tCur').textContent=fmt(c)}
   $('tDur').textContent=fmt(d);$('ringFg').style.strokeDashoffset=289.03*(1-r);
-  const now=Date.now();if(now-lastPos>2000){lastPos=now;posState()}
+  const now=Date.now();if(now-lastPos>2000){lastPos=now;posState();saveLast()}
 }
 function posState(){
   if(!('mediaSession' in navigator)||!navigator.mediaSession.setPositionState)return;
@@ -296,7 +304,8 @@ function setRepeat(v){repeat=v;[...$('repSeg').children].forEach(b=>b.setAttribu
 function setShuffle(v){shuffle=v;$('shuf').setAttribute('aria-pressed',v);makeOrder();saveSet()}
 
 /* 오디오 이벤트 */
-au.addEventListener('play',setPlayUI);au.addEventListener('pause',setPlayUI);
+au.addEventListener('play',setPlayUI);au.addEventListener('pause',()=>{setPlayUI();saveLast()});
+addEventListener('pagehide',saveLast);
 au.addEventListener('timeupdate',progress);au.addEventListener('loadedmetadata',()=>{const t=tracks[cur];if(t){t.dur=au.duration;render()}progress();posState()});
 au.addEventListener('seeked',posState);au.addEventListener('ratechange',posState);
 au.addEventListener('ended',()=>{if(repeat==='one'){au.currentTime=0;play()}else step(1,true)});
@@ -322,7 +331,7 @@ let clr;$('clearBtn').onclick=e=>{const b=e.currentTarget;if(!tracks.length)retu
   delete b.dataset.arm;b.textContent='목록 비우기';au.pause();au.removeAttribute('src');au.load();tracks.forEach(t=>URL.revokeObjectURL(t.url));tracks=[];cur=-1;makeOrder();render();progress();setPlayUI();
   if(memOn())tx('readwrite',s=>s.clear()).catch(()=>{});toast('목록을 비웠어요')};
 $('mem').onclick=()=>{const on=!memOn();$('mem').setAttribute('aria-pressed',on);saveSet();
-  if(on)putAll().then(()=>toast(tracks.length?tracks.length+'곡을 이 브라우저에 저장했어요':'이제부터 넣는 곡을 기억해요')).catch(memFail);
+  if(on){persist();putAll().then(()=>toast(tracks.length?tracks.length+'곡을 이 브라우저에 저장했어요':'이제부터 넣는 곡을 기억해요')).catch(memFail)}
   else tx('readwrite',s=>s.clear()).then(()=>toast('저장한 복사본을 지웠어요')).catch(()=>{})};
 
 /* 화면 켜두기 */
@@ -370,13 +379,18 @@ if('serviceWorker' in navigator&&location.protocol==='https:'){try{navigator.ser
 
 /* 시작 */
 const s=loadSet();
-if(s.mem)$('mem').setAttribute('aria-pressed','true');
+const memDef=s.mem!==false;if(memDef)$('mem').setAttribute('aria-pressed','true');
 setVol(typeof s.v==='number'?s.v:1);if(s.sp){$('speed').value=String(s.sp);au.playbackRate=+s.sp}
 setRepeat(s.repeat||'all');shuffle=!!s.shuffle;$('shuf').setAttribute('aria-pressed',shuffle);
 render();progress();setPlayUI();
-if(s.mem){
+if(memDef){persist();
   db().then(d=>new Promise((ok,no)=>{const r=d.transaction('t').objectStore('t').getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))
-   .then(rows=>{rows.sort((a,b)=>a.i-b.i);if(rows.length){addFiles(rows.map(r=>({id:r.id,name:r.name,file:r.blob})),true);toast('저장해 둔 '+rows.length+'곡을 불러왔어요')}})
+   .then(rows=>{rows.sort((a,b)=>a.i-b.i);if(!rows.length)return;
+     addFiles(rows.map(r=>({id:r.id,name:r.name,file:r.blob})),true);
+     let last=null;try{last=JSON.parse(localStorage.getItem(LP)||'null')}catch(e){}
+     const li=last?tracks.findIndex(t=>t.id===last.id):-1;
+     if(li>=0){load(li,false);if(last.t>1)au.addEventListener('loadedmetadata',()=>{if(isFinite(au.duration))au.currentTime=Math.min(last.t,Math.max(0,au.duration-1));progress()},{once:true})}
+     toast('저장해 둔 '+rows.length+'곡을 불러왔어요'+(li>=0?'. 듣던 곡부터 이어서 들을 수 있어요':''))})
    .catch(memFail)}
 }
 </script>
